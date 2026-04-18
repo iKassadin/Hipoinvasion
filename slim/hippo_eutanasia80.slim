@@ -1,0 +1,169 @@
+initialize() {
+    defineConstant("START_YEAR", 1993);
+    defineConstant("END_YEAR", 2070);
+    defineConstant("MAX_AGE", 45);
+    defineConstant("MATURITY_F", 5);
+    defineConstant("MATURITY_M", 6);
+    defineConstant("MAX_REPRO_AGE_F", 43);
+    defineConstant("MAX_REPRO_AGE_M", 45);
+    defineConstant("FEMALE_BREED_PROB", 0.80);
+    defineConstant("TWIN_PROB", 0.043);
+    defineConstant("MALE_MONOPOLY", 0.80);
+    defineConstant("MORT_0_F", 0.28);
+    defineConstant("MORT_0_M", 0.31);
+    defineConstant("MORT_1_F", 0.03);
+    defineConstant("MORT_1_M", 0.03);
+    defineConstant("MORT_2_F", 0.02);
+    defineConstant("MORT_2_M", 0.02);
+    defineConstant("MORT_3P_F", 0.01);
+    defineConstant("MORT_3P_M", 0.01);
+    if (!exists("K_TOTAL")) defineConstant("K_TOTAL", 1500);
+    defineConstant("IS_FEMALE", 0);
+    defineConstant("IS_MALE", 1);
+    defineConstant("THETA_REPRO", 4.0);
+    defineConstant("THETA_CALF", 2.0);
+    defineConstant("BIRTH_COOLDOWN", 2.0);
+    // Pulso de control P1: 40 individuos en 2026 y 40 en 2027
+    defineConstant("PULSE_YEAR_1", 2026);
+    defineConstant("PULSE_YEAR_2", 2027);
+    defineConstant("PULSE_N_1", 40);
+    defineConstant("PULSE_N_2", 40);
+
+    initializeSLiMModelType("nonWF");
+    initializeTreeSeq();
+    initializeMutationRate(1e-8);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    m1.convertToSubstitution = T;
+    initializeGenomicElementType("g1", m1, 1.0);
+    initializeGenomicElement(g1, 0, 999999);
+    initializeRecombinationRate(1e-8);
+}
+
+1 early() {
+    sim.addSubpop("p1", 4);
+    inds = p1.individuals;
+    inds[0].tag = IS_MALE; inds[0].tagF = 0.0; inds[0].age = 7;
+    inds[1].tag = IS_FEMALE; inds[1].tagF = 0.0; inds[1].age = 6;
+    inds[2].tag = IS_FEMALE; inds[2].tagF = 0.0; inds[2].age = 5;
+    inds[3].tag = IS_FEMALE; inds[3].tagF = 0.0; inds[3].age = 4;
+
+    if (!exists("OUT_FILE")) defineConstant("OUT_FILE", "/data/results/eutanasia80_rep1.tsv");
+    if (!exists("TREE_FILE")) defineConstant("TREE_FILE", "/data/results/eutanasia80_rep1.trees");
+    sim.setValue("N_EUTH_THIS_YEAR", 0);
+    writeFile(OUT_FILE,
+        "year\tN_total\tN_males\tN_females\tNm_breed\tNf_breed\teuthanized\n");
+}
+
+reproduction() {
+    if (individual.tag != IS_FEMALE) return;
+    if (individual.age < MATURITY_F) return;
+    if (individual.age > MAX_REPRO_AGE_F) return;
+
+    // Intervalo inter-natal
+    if (individual.tagF > 0.0) return;
+
+    N = subpop.individualCount;
+    repro_dd = 1.0 - (N / K_TOTAL)^THETA_REPRO;
+    if (repro_dd < 0.0) repro_dd = 0.0;
+    adjusted_prob = FEMALE_BREED_PROB * repro_dd;
+    if (runif(1) > adjusted_prob) return;
+
+    adults_m = subpop.individuals[subpop.individuals.tag == IS_MALE &
+                                   subpop.individuals.age >= MATURITY_M &
+                                   subpop.individuals.age <= MAX_REPRO_AGE_M];
+    if (size(adults_m) == 0) return;
+
+    if (runif(1) < MALE_MONOPOLY & size(adults_m) > 1)
+        adults_m = sample(adults_m, 1);
+
+    mate = sample(adults_m, 1);
+    nOffspring = 1;
+    if (runif(1) < TWIN_PROB) nOffspring = 2;
+
+    for (i in seqLen(nOffspring)) {
+        child = subpop.addCrossed(individual, mate);
+        child.tag = (runif(1) < 0.5) ? IS_MALE else IS_FEMALE;
+        child.tagF = 0.0;
+    }
+
+    individual.tagF = BIRTH_COOLDOWN;
+}
+
+2:100000 late() {
+    females = p1.individuals[p1.individuals.tag == IS_FEMALE];
+    for (f in females) {
+        if (f.tagF > 0.0)
+            f.tagF = f.tagF - 1.0;
+    }
+}
+
+2:100000 first() {
+    yr = START_YEAR + community.tick - 1;
+
+    n_to_remove = 0;
+    if (yr == PULSE_YEAR_1)
+        n_to_remove = min(PULSE_N_1, p1.individualCount);
+    else if (yr == PULSE_YEAR_2)
+        n_to_remove = min(PULSE_N_2, p1.individualCount);
+
+    if (n_to_remove > 0) {
+        victims = sample(p1.individuals, n_to_remove);
+        sim.killIndividuals(victims);
+    }
+
+    sim.setValue("N_EUTH_THIS_YEAR", n_to_remove);
+}
+
+2:100000 early() {
+    yr = START_YEAR + community.tick - 1;
+
+    if (yr > END_YEAR) {
+        sim.treeSeqOutput(TREE_FILE);
+        sim.simulationFinished();
+        return;
+    }
+
+    n_euth = asInteger(sim.getValue("N_EUTH_THIS_YEAR"));
+
+    inds = p1.individuals;
+    n = size(inds);
+    if (n == 0) {
+        writeFile(OUT_FILE, yr + "\t0\t0\t0\t0\t0\t" + n_euth + "\n", append=T);
+        return;
+    }
+
+    N = p1.individualCount;
+
+    surv = rep(0.0, n);
+    for (j in seqLen(n)) {
+        a = inds[j].age;
+        is_f = inds[j].tag == IS_FEMALE;
+        if (a > MAX_AGE) {
+            surv[j] = 0.0;
+        } else if (a == 0) {
+            base_surv = 1.0 - ifelse(is_f, MORT_0_F, MORT_0_M);
+            calf_dd = 1.0 - (N / K_TOTAL)^THETA_CALF;
+            if (calf_dd < 0.0) calf_dd = 0.0;
+            surv[j] = base_surv * calf_dd;
+        } else if (a == 1) {
+            surv[j] = 1.0 - ifelse(is_f, MORT_1_F, MORT_1_M);
+        } else if (a == 2) {
+            surv[j] = 1.0 - ifelse(is_f, MORT_2_F, MORT_2_M);
+        } else {
+            surv[j] = 1.0 - ifelse(is_f, MORT_3P_F, MORT_3P_M);
+        }
+    }
+    surv = pmax(0.0, pmin(1.0, surv));
+    inds.fitnessScaling = surv;
+
+    n_males = size(inds[inds.tag == IS_MALE]);
+    n_females = size(inds[inds.tag == IS_FEMALE]);
+
+    adults_m = inds[inds.tag == IS_MALE & inds.age >= MATURITY_M & inds.age <= MAX_REPRO_AGE_M];
+    adults_f = inds[inds.tag == IS_FEMALE & inds.age >= MATURITY_F & inds.age <= MAX_REPRO_AGE_F];
+    nm_breed = size(adults_m);
+    nf_breed = size(adults_f);
+
+    writeFile(OUT_FILE,
+        yr + "\t" + n + "\t" + n_males + "\t" + n_females + "\t" + nm_breed + "\t" + nf_breed + "\t" + n_euth + "\n", append=T);
+}

@@ -1,0 +1,27 @@
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.xdv
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# R
+.Rhistory
+.RData
+
+# Python
+__pycache__/
+*.pyc
+
+# Large simulation outputs (not tracked here)
+results/
+results_run_*/
+results_backup_*/

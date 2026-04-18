@@ -1,0 +1,421 @@
+\documentclass[11pt,a4paper,twocolumn]{article}
+
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+
+\usepackage{fontspec}
+\defaultfontfeatures{Ligatures=TeX, Scale=MatchLowercase}
+\setmainfont{Merriweather}
+
+\usepackage[nopatch=footnote]{microtype}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{float}
+\usepackage{caption}
+
+\raggedbottom
+\setlength{\emergencystretch}{2em}
+\hbadness=10000
+\vbadness=10000
+
+\hypersetup{
+	hidelinks,
+	pdfauthor={Sambrano-Narváez, JF},
+	pdftitle={Demografía y deriva genética en Hippopotamus amphibius invasor en Colombia}
+}
+
+\title{Deriva Genética y Dinámica Demográfica\\en \textit{Hippopotamus amphibius} Invasor en Colombia\\\large Simulación forward-in-time con SLiM 5.2 (nonWF + Tree-Sequence Recording)}
+\author{Sambrano-Narváez, JF\\Microbiólogo\\Santa Rosa de Cabal, Risaralda, Colombia\\Correo: \href{mailto:juanf-sambranon@unilibre.edu.co}{juanf-sambranon@unilibre.edu.co}}
+\date{Abril de 2026}
+
+\begin{document}
+
+\maketitle
+
+	\section{Introducción}
+
+	\subsection{Contexto biológico}
+
+	En 1993, tras la muerte de Pablo Escobar, cuatro ejemplares de hipopótamo (\textit{Hippopotamus amphibius}) ---un macho y tres hembras--- quedaron en libertad en la hacienda Nápoles, municipio de Puerto Triunfo, Antioquia \cite{Castelblanco2021}. Sin depredadores naturales, con recursos hídricos abundantes y clima tropical favorable, la población ha crecido de forma exponencial alcanzando al menos 181 individuos según el censo 2021--2022 \cite{MorenoArias2024}. Esta constituye la mayor población de hipopótamos fuera de África y representa un caso paradigmático de invasión biológica por megaherbívoro.
+
+	El Ministerio de Ambiente y Desarrollo Sostenible de Colombia publicó en 2024 el Plan Nacional de Manejo del hipopótamo, estimando una tasa de crecimiento poblacional $r = 0{,}115$ (11,5\% anual) y reconociendo oficialmente 169 individuos en la cuenca del río Magdalena, de los cuales 117 se concentran en el grupo Nápoles \cite{MinAmbiente2024}.
+
+	\subsection{El problema genético}
+
+	Un aspecto crítico de esta invasión es su \textbf{consecuencia genética}. La población desciende de solo cuatro fundadores con razón sexual sesgada (1M:3H). El tamaño efectivo por razón sexual es $N_e^{(sr)} = 4N_mN_f/(N_m+N_f) \approx 3$, pero este cálculo asume apareamiento aleatorio; el monopolio reproductivo del 80\% reduce drásticamente la varianza efectiva del éxito reproductivo masculino, llevando el $N_e$ real hacia $\sim$1{,}5--2 en las primeras generaciones. Adoptamos $N_e \approx 3$ como cota superior conservadora. Este escenario produce:
+
+	\begin{enumerate}[leftmargin=*]
+		\item \textbf{Deriva genética intensa}: la pérdida de heterocigosidad a tasa $\Delta H = 1/(2N_e) = {,}167$ por generación inicial:
+		      \begin{equation*}
+			      \begin{split}
+				      H_{t+1} &= \left(1 - \frac{1}{2N_e}\right) H_t \\
+				      &\quad + 2\mu
+			      \end{split}
+		      \end{equation*}
+
+		\item \textbf{Ineficiencia de la selección purificadora}: alelos con $|s| < 1/(2N_e) \approx 0{,}167$ se comportan como cuasi-neutrales y pueden fijarse por deriva \cite{Kimura1983}.
+
+		\item \textbf{Depresión endogámica}: el aumento de homocigosis expresa alelos deletéreos recesivos, reduciendo la aptitud media. Es la \textit{consecuencia fenotípica} de la pérdida de heterocigosidad \cite{Keller2002}.
+	\end{enumerate}
+
+	\subsection{Objetivos}
+
+	\begin{itemize}[leftmargin=*]
+		\item Modelar la dinámica demográfica de la invasión usando simulaciones forward-in-time con SLiM 5.2.
+		\item Evaluar cuatro escenarios: (i) sin intervención (población única), (ii) metapoblación con 7 grupos y dispersión, (iii) pulso de control P1 (40 individuos en 2026 + 40 en 2027), y (iv) extracción sostenida de 30 individuos/año.
+		\item Cuantificar teóricamente la pérdida de diversidad genética por efecto fundador.
+		\item Realizar análisis de sensibilidad de $K$ y de la mortalidad de crías.
+	\end{itemize}
+
+	\section{Materiales y Métodos}
+
+	\subsection{Marco de simulación}
+
+	Se utilizó \textbf{SLiM 5.2} \cite{HallerRalphMesser2026,HallerMesser2019} ejecutado en contenedores Docker. Se empleó un modelo \textbf{nonWF} con \textbf{Tree-Sequence Recording}, que permite generaciones solapadas, mortalidad y reproducción dependientes de edad, y registro eficiente de genealogías para análisis genético posterior.
+
+	\noindent\textbf{Nota:} los cuatro escenarios demográficos se corrieron con mutaciones neutrales (para Tree-Sequence Recording); los resultados cuantitativos principales corresponden a la \textbf{dinámica demográfica}. Adicionalmente, se ejecutó un escenario genético exploratorio (baseline) en modo neutral y con DFE (mutaciones deletéreas) para evaluar la sensibilidad de la diversidad y la carga. En el escenario DFE se usó selección intrínseca de SLiM sobre los coeficientes de selección de las mutaciones (\texttt{ENABLE\_DELETERIOUS=T}) y \texttt{APPLY\_MANUAL\_FITNESS=F}, evitando doble conteo de efectos de aptitud.
+
+	\subsection{Parámetros del modelo}
+
+	Los parámetros fueron calibrados con literatura primaria (Tabla~\ref{tab:parametros}). Las tasas de mortalidad provienen del PVA de Castelblanco-Martínez et al.\ (2021), basado en datos de Johnson et al.\ (2016) del programa AZA. Si bien la ausencia de depredadores en Colombia sugiere que las tasas de cautiverio podrían ser un punto de partida razonable, las condiciones de vida libre (enfermedades, conflictos humanos, dispersión, limitación estacional de recursos) pueden diferir sustancialmente del entorno controlado de zoológicos; esta discrepancia es una fuente importante de incertidumbre.
+
+	\begin{table}[H]
+		\centering
+		\caption{Parámetros demográficos calibrados con literatura primaria.}
+		\label{tab:parametros}
+		\scriptsize
+		{\setlength{\tabcolsep}{3pt}
+		\begin{tabular}{llcc}
+			\toprule
+			\textbf{Parámetro}          & \textbf{Fuente}   & \textbf{Hembras}            & \textbf{Machos} \\
+			\midrule
+			Madurez sexual (años)       & Castelblanco 2021 & 5                           & 6               \\
+			Edad máx.\ reproducción     & Eltringham 1999   & 43                          & 45              \\
+			Mortalidad cría (año 0)     & Johnson 2016      & 0,28                        & 0,31            \\
+			Mortalidad juvenil (año 1)  & Johnson 2016      & 0,03                        & 0,03            \\
+			Mortalidad juvenil (año 2)  & Johnson 2016      & 0,02                        & 0,02            \\
+			Mortalidad adulta ($\geq$3) & Johnson 2016      & 0,01                        & 0,01            \\
+			Prob.\ reproducción/ciclo   & Castelblanco 2021 & 0,80                        & ---             \\
+			Monopolio de machos         & Castelblanco 2021 & \multicolumn{2}{c}{0,80}                      \\
+			Probabilidad de gemelos     & Johnson 2016      & \multicolumn{2}{c}{0,043}                     \\
+			Intervalo inter-natal       & Eltringham 1999   & \multicolumn{2}{c}{2 años}                    \\
+			Capacidad de carga ($K$)    & Castelblanco 2021 & \multicolumn{2}{c}{1500}                      \\
+			\midrule
+			Edad máxima                 & Eltringham 1999   & \multicolumn{2}{c}{45 años}                   \\
+			Fundadores                  & Castelblanco 2021 & \multicolumn{2}{c}{1M + 3H}                   \\
+			Año de liberación           & Castelblanco 2021 & \multicolumn{2}{c}{1993}                      \\
+			Genoma simulado             & ---               & \multicolumn{2}{c}{1 Mb}                      \\
+			\bottomrule
+		\end{tabular}
+		}
+	\end{table}
+
+	La probabilidad reproductiva de 0,80 por ciclo reproductivo (cada 2 años) es consistente con el ciclo inter-natal de $\sim$24 meses reportado (gestación $\sim$8 meses + anestro postpartum $\sim$12--16 meses; Eltringham 1999, Lewison 2017). Se implementó un enfriamiento reproductivo (\texttt{BIRTH\_COOLDOWN} = 2 años) que impide a una hembra reproducirse en el año siguiente a un parto. Esta parametrización reproduce la tasa $r \approx 0{,}11$ reportada por Castelblanco-Martínez et al.\ (2021).
+
+	\subsection{Sistema reproductivo y dependencia de densidad}
+
+	Se implementó un sistema \textbf{poligínico} donde solo las hembras inician la reproducción. El 80\% de las veces un solo macho es seleccionado como padre (monopolio reproductivo), consistente con la estructura de harenes \cite{Castelblanco2021}. La probabilidad de gemelos es 4,3\% \cite{Johnson2016}.
+
+	Se implementó dependencia de densidad tipo theta-logístico con dos componentes: (i) regulación de la reproducción con $\theta_{\mathrm{repro}} = 4{,}0$, que produce un efecto insignificante a baja densidad pero fuerte cerca de $K$; y (ii) mortalidad adicional en crías con $\theta_{\mathrm{cría}} = 2{,}0$. Los adultos mantienen su mortalidad natural (0,01), coherente con los PVA de Vortex \cite{Castelblanco2021}.
+
+	La capacidad de carga $K = 1500$ se deriva de la extensión de hábitat idóneo estimada por Moreno-Arias et al.\ (2024) (43.342 km$^2$) y las densidades observadas por grupo (0,02--0,8 ind/km$^2$; MinAmbiente 2024): con una densidad media ponderada de $\sim$0,035 ind/km$^2$, se obtiene $K \approx 1500$, consistente con el valor usado por Castelblanco-Martínez et al.\ (2021).
+
+	\subsection{Escenarios de manejo}
+
+	Se evaluaron cuatro escenarios:
+	\begin{enumerate}[leftmargin=*]
+		\item \textbf{Sin manejo (baseline)}: población única, $K = 1500$.
+		\item \textbf{Metapoblación (7 grupos)}: con dispersión calibrada (0,03 ind/tick; basada en movimientos de 3--15 km/año de sub-adultos, Stears et al.\ 2019) y $K$ proporcional por grupo.
+		\item \textbf{Pulso de control P1}: remoción de 40 individuos en 2026 y 40 en 2027 ($\approx$80 total).
+		\item \textbf{Extracción sostenida}: 30 individuos/año desde 2026, coincidiendo con el escenario 7 de Castelblanco-Martínez et al.\ (2021).
+	\end{enumerate}
+
+	\subsection{Diseño computacional}
+
+	Se ejecutaron \textbf{50 réplicas estocásticas} por escenario (200 simulaciones), más 150 de sensibilidad de $K$, 150 de sensibilidad de mortalidad de crías, y 400 simulaciones genéticas (200 modo neutral + 200 DFE), en paralelo usando \textbf{hasta 16 contenedores Docker simultáneos}. Para eficiencia, los escenarios demográficos usaron un genoma neutral de 1 Mb, mientras que el escenario genético neutral/DFE usó un genoma simulado de 1 Gb con tasas reescaladas para aproximar un genoma real de $\sim$3,3 Gb.
+
+	\section{Resultados}
+
+	\subsection{Validación del modelo}
+
+	El modelo baseline ($K = 1500$) predice una población de $90{,}0 \pm 38{,}6$ individuos para 2020, comparada con $98 \pm 43$ estimados por Castelblanco-Martínez et al.\ (2021) y 181$\pm$13 del censo 2021--2022 \cite{MorenoArias2024}. La estimación de Castelblanco cae dentro del intervalo de predicción del modelo, pero el valor del censo (181) excede el percentil 95 de las simulaciones. Esta discrepancia sugiere incertidumbre en la calibración de la fase inicial (fundadores/fecha de introducción y/o parámetros demográficos). Una hipótesis plausible es que la supervivencia temprana en Colombia sea mayor que la asumida a partir de registros AZA (cautiverio), dada la ausencia de depredadores; sin embargo, también pueden operar factores compensatorios (enfermedad, conflictos humanos, variación estacional de recursos). Por ello se exploró la sensibilidad a la mortalidad de crías (Tabla~\ref{tab:mortalidad}).
+
+	La tasa de crecimiento $r(1993\text{--}2020) \approx 0{,}10$, cercana al $r = 0{,}115$ reportado por MinAmbiente (2024) y Castelblanco-Martínez (2021). Hacia 2050, el modelo baseline predice aproximadamente dos tercios de $K$ ($\sim$1014 individuos).
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig1_trayectorias.pdf}
+		\caption{Trayectorias poblacionales bajo cuatro escenarios de manejo. Bandas = IC 90\% (P5--P95) de 50 réplicas. Puntos: datos empíricos.}
+		\label{fig:trayectorias}
+	\end{figure}
+
+	\subsection{Estructura poblacional}
+
+	La proporción sexual se mantiene cercana a 1:1 a lo largo de la simulación, consistente con lo reportado por Eltringham (1999) (Figura~\ref{fig:sexual}).
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig2_estructura_sexual.pdf}
+		\caption{Estructura sexual (baseline). Proporción $\approx$1:1. Bandas = IC 90\% (P5--P95) de 50 réplicas.}
+		\label{fig:sexual}
+	\end{figure}
+
+	\subsection{Tasa de crecimiento}
+
+	La tasa $r$ disminuye a medida que la población se acerca a $K$, pasando de valores altos en la fase inicial a un régimen logístico ($r \to 0$) (Figura~\ref{fig:tasa}). Esto es consistente con las proyecciones de Castelblanco-Martínez et al.\ (2021).
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig3_tasa_crecimiento.pdf}
+		\caption{Tasa de crecimiento anual ($r$), baseline. Líneas: $r = 0{,}115$ (MinAmbiente) y $r = 0{,}145$ (Castelblanco 2021).}
+		\label{fig:tasa}
+	\end{figure}
+
+	\subsection{Efectividad de los escenarios de manejo}
+
+	La Tabla~\ref{tab:escenarios} y la Figura~\ref{fig:escenarios} resumen los resultados. La extracción sostenida de 30 individuos/año resulta en \textbf{erradicación}: 47/50 réplicas se extinguen antes de 2040 y 50/50 antes de 2060, consistente con la predicción de erradicación en $\sim$2033 de Castelblanco-Martínez et al.\ (2021). El pulso de control P1 (40 individuos en 2026 + 40 en 2027) produce una reducción temporal, seguida de recuperación parcial en las réplicas persistentes, pero con alta incertidumbre (DE $\approx$538 en 2070) y 8/50 extinciones hacia 2070. El escenario metapoblacional produce trayectorias similares al baseline ($N_{2070} = 1341{,}3 \pm 343{,}3$ vs.\ $1322{,}1 \pm 273{,}6$), con 3/50 extinciones hacia 2070. Incluso sin manejo se observan extinciones estocásticas en 2/50 réplicas hacia 2070, lo que incrementa la variabilidad.
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig4_comparacion_escenarios.pdf}
+		\caption{Comparación de escenarios en años seleccionados. Barras de error = DE de 50 réplicas.}
+		\label{fig:escenarios}
+	\end{figure}
+
+	\begin{table*}[t]
+		\centering
+		\caption{Población proyectada (media $\pm$ DE) bajo cuatro escenarios ($K = 1500$, 50 réplicas).}
+		\label{tab:escenarios}
+		\scriptsize
+		{\setlength{\tabcolsep}{4pt}
+		\begin{tabular}{lcccc}
+			\toprule
+			\textbf{Año} & \textbf{Baseline}      & \textbf{Metapobl.}    & \textbf{Control P1 (80)} & \textbf{Extrac.\ 30/a} \\
+			\midrule
+			2020         & $90{,}0 \pm 38{,}6$    & $79{,}9 \pm 27{,}8$   & $84{,}0 \pm 31{,}5$    & $94{,}6 \pm 32{,}6$    \\
+			2025         & $148{,}7 \pm 67{,}5$   & $130{,}0 \pm 46{,}7$  & $134{,}4 \pm 53{,}9$   & $153{,}2 \pm 55{,}8$   \\
+			2030         & $239{,}0 \pm 111{,}5$  & $208{,}9 \pm 75{,}6$  & $93{,}9 \pm 74{,}4$    & $54{,}3 \pm 68{,}3$    \\
+			2040         & $561{,}1 \pm 242{,}4$  & $504{,}0 \pm 174{,}1$ & $236{,}3 \pm 186{,}8$  & $0{,}9 \pm 6{,}2$      \\
+			2050         & $1013{,}8 \pm 313{,}5$ & $949{,}1 \pm 275{,}7$ & $524{,}2 \pm 363{,}4$  & $0$                    \\
+			2060         & $1270{,}2 \pm 282{,}2$ & $1231{,}6 \pm 319{,}9$ & $869{,}2 \pm 492{,}0$  & $0$                    \\
+			2070         & $1322{,}1 \pm 273{,}6$ & $1341{,}3 \pm 343{,}3$ & $1065{,}2 \pm 538{,}0$ & $0$                    \\
+			\bottomrule
+		\end{tabular}
+		}
+	\end{table*}
+
+	\subsection{Análisis de sensibilidad de \texorpdfstring{$K$}{K}}
+
+	Se evaluaron $K \in \{1000;\, 1500;\, 2000\}$ con 50 réplicas cada uno (Figura~\ref{fig:sensibilidad}, Tabla~\ref{tab:sensibilidad}). Las proyecciones a 2070 varían de 914 ($K = 1000$) a 1804 ($K = 2000$). El valor observado de $N = 181$ en 2021 es consistente con $K \geq 1500$.
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig6_sensibilidad_K.pdf}
+		\caption{Sensibilidad de $K$. Bandas = IC 90\%. Punto: dato empírico 2021.}
+		\label{fig:sensibilidad}
+	\end{figure}
+
+	\begin{table}[H]
+		\centering
+		\caption{Población proyectada (media) para tres valores de $K$ (baseline).}
+		\label{tab:sensibilidad}
+		\scriptsize
+		\begin{tabular}{lccc}
+			\toprule
+			\textbf{Año} & $K = 1000$ & $K = 1500$ & $K = 2000$ \\
+			\midrule
+			2025         & 159,4      & 147,0      & 146,7      \\
+			2030         & 253,1      & 237,3      & 234,8      \\
+			2040         & 554,1      & 569,1      & 574,7      \\
+			2050         & 837,4      & 1036,4     & 1172,9     \\
+			2060         & 916,7      & 1288,3     & 1664,7     \\
+			2070         & 914,4      & 1324,9     & 1804,5     \\
+			\bottomrule
+		\end{tabular}
+	\end{table}
+
+	\subsection{Análisis de sensibilidad de mortalidad de crías}
+
+	Dado que el censo (181) excede las predicciones del modelo con mortalidad AZA, se evaluó la sensibilidad a la mortalidad de crías con 50 réplicas por nivel (Tabla~\ref{tab:mortalidad}). Reducir la mortalidad de crías de 0,28/0,31 (AZA) a 0,15/0,17 aumenta la población de $\sim$90 a $\sim$125 individuos en 2020. Aun así, este valor permanece por debajo del censo, lo que sugiere $K$ mayor y/o mortalidad juvenil real menor que la reportada en cautiverio.
+
+	\begin{table}[H]
+		\centering
+		\caption{Población proyectada (media $\pm$ DE) para tres niveles de mortalidad de crías ($K = 1500$, 50 réplicas).}
+		\label{tab:mortalidad}
+		\scriptsize
+		{\setlength{\tabcolsep}{3pt}
+		\begin{tabular}{lccc}
+			\toprule
+			\textbf{Año} & \shortstack{Mort.\\cría\\0,28/0,31}  & \shortstack{Mort.\\cría\\0,20/0,22}  & \shortstack{Mort.\\cría\\0,15/0,17}  \\
+			\midrule
+			2020         & $89{,}6 \pm 26{,}6$    & $112{,}8 \pm 37{,}1$   & $125{,}2 \pm 38{,}6$   \\
+			2025         & $145{,}7 \pm 43{,}9$   & $189{,}2 \pm 65{,}2$   & $213{,}4 \pm 68{,}2$   \\
+			2030         & $232{,}9 \pm 71{,}3$   & $313{,}9 \pm 109{,}4$  & $361{,}0 \pm 111{,}6$  \\
+			2040         & $566{,}0 \pm 161{,}8$  & $754{,}5 \pm 216{,}0$  & $877{,}2 \pm 199{,}1$  \\
+			2050         & $1061{,}0 \pm 174{,}2$ & $1229{,}2 \pm 161{,}7$ & $1316{,}3 \pm 96{,}5$ \\
+			\bottomrule
+		\end{tabular}
+		}
+	\end{table}
+
+	\section{Discusión}
+
+	\subsection{Deriva genética: predicción teórica}
+
+	La pérdida de heterocigosidad por deriva tras un cuello de botella puede aproximarse (en un modelo idealizado de población diploide con apareamiento aleatorio) por:
+	\begin{equation*}
+		\begin{split}
+			H_{t+1} &= \left(1 - \frac{1}{2N_e}\right) H_t \\
+			&\quad + 2\mu,
+		\end{split}
+	\end{equation*}
+	donde $N_e$ es el tamaño efectivo y $\mu$ la tasa de mutación por generación. En el caso fundador (1M:3H) con monopolio reproductivo alto, el $N_e$ inicial es muy pequeño; por tanto, la caída esperada de $H_e$ durante las primeras generaciones es rápida y luego se desacelera a medida que la población crece. La Figura~\ref{fig:drift} muestra esta predicción como marco conceptual.
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig5_drift_he.pdf}
+		\caption{Pérdida teórica de $H_e$ por efecto fundador. \textbf{Predicción teórica}, no resultado de los escenarios demográficos.}
+		\label{fig:drift}
+	\end{figure}
+
+	\subsection{Simulación genética exploratoria (modo neutral vs.\ DFE)}
+
+	Además de la proyección demográfica, se ejecutó un escenario baseline con Tree-Sequence Recording y un genoma simulado de 1 Gb (reescalado para aproximar un genoma real de $\sim$3,3 Gb) para obtener métricas genéticas a partir de mutaciones simuladas. Se compararon dos modos: (i) \textbf{Neutral}, con mutaciones neutrales (sin selección), y (ii) \textbf{DFE}, con 30\% de mutaciones deletéreas (gamma con $\bar{s}=-0{,}03$, $\beta=0{,}2$) y tasa genómica $U=10$ mutaciones por individuo por generación.
+
+	En modo neutral, la heterocigosidad esperada disminuye de $H_e = 0{,}0269 \pm 0{,}0160$ (2020) a $H_e = 0{,}00293 \pm 0{,}00034$ (2070), mientras la población se mantiene alta (media $N_{2070} \approx 1369$). En contraste, bajo la parametrización DFE usada, la carga reduce fuertemente el tamaño poblacional ($N_{2020} = 14{,}6 \pm 6{,}3$) y conduce a cuasi-colapso hacia 2070 (163/200 réplicas extintas; media $N_{2070} = 0{,}30 \pm 0{,}80$).
+
+	Estos resultados deben interpretarse con cautela: el mapeo de una DFE genérica y una tasa $U$ elevada hacia supervivencia y reproducción en un modelo nonWF puede sobredimensionar la depresión por carga. En consecuencia, esta sección se interpreta como análisis de sensibilidad genética y no como estimación directa de la carga real de la población colombiana. La inferencia requiere calibración con datos genómicos, dominancia y tasas de mutación realistas.
+
+	\begin{figure}[H]
+		\centering
+		\includegraphics[width=\columnwidth]{figures/fig5_dfe_dinamica.pdf}
+		\caption{Dinámica genética (baseline) bajo modo neutral vs.\ DFE. Panel superior: $H_e$. Panel inferior: carga genética media. Bandas = IC 90\% (P5--P95) de 200 réplicas.}
+		\label{fig:dfe}
+	\end{figure}
+
+	\subsection{Depresión endogámica: hipótesis}
+
+	Con cuatro fundadores (1M:3H), el coeficiente de endogamia esperado en la primera generación de apareamientos entre medios hermanos alcanza $F = 0{,}125$. Sin embargo, la población ha crecido de 4 a $>$180 individuos sin colapso aparente. Tres hipótesis no excluyentes: (i) los fundadores no portaban carga mutacional significativa, (ii) la plasticidad fenotípica compensa la pérdida de diversidad, o (iii) la \textbf{purga de alelos deletéreos} ha actuado \cite{Keller2002}. Sin datos genómicos, no pueden distinguirse.
+
+	\subsection{Acumulación de carga mutacional}
+
+	Un fenómeno distinto es la \textbf{ineficacia de la selección purificadora} en poblaciones pequeñas. Con $N_e = 3$, alelos con $|s| < 0{,}167$ se comportan como neutrales y pueden fijarse. Es crucial distinguir esto del trinquete de Muller, que aplica estrictamente a poblaciones \textbf{asexuales} \cite{Muller1964}. Los hipopótamos son diploides sexuales; el proceso relevante es la deriva de alelos cuasi-neutrales deletéreos.
+
+	\subsection{Implicaciones para el manejo}
+
+	\begin{enumerate}[leftmargin=*]
+		\item \textbf{La extracción de 30 individuos/año erradica la población}: 47/50 réplicas se extinguen antes de 2040 y 50/50 antes de 2060, confirmando las proyecciones de Castelblanco-Martínez et al.\ (2021).
+		\item \textbf{El pulso de control P1 ($\sim$80 individuos) es insuficiente}: la población se recupera parcialmente en las réplicas persistentes. La alta variabilidad (DE $\approx$538 en 2070) refleja estocasticidad demográfica y extinciones en una fracción de réplicas.
+		\item \textbf{La estructura metapoblacional} produce proyecciones similares al baseline ($N_{2070} = 1341{,}3 \pm 343{,}3$ vs.\ $1322{,}1 \pm 273{,}6$), aunque con mayor incertidumbre asociada a extinciones estocásticas (3/50 al 2070).
+		\item \textbf{La sensibilidad de $K$} es el principal factor de incertidumbre: las proyecciones a 2070 varían de 914 a 1804 según $K$.
+	\end{enumerate}
+
+	\subsection{Limitaciones}
+
+	\begin{enumerate}[leftmargin=*]
+		\item El análisis genético exploratorio usa un genoma simulado de 1 Gb (con tasas reescaladas para aproximar $\sim$3,3 Gb) y parámetros de DFE no calibrados. Bajo la parametrización usada, el modo DFE conduce a cuasi-colapso poblacional (163/200 extinciones a 2070); por tanto, estos resultados deben leerse como análisis de sensibilidad y no como estimación de carga real.
+		\item $K = 1500$ se deriva de densidades observadas y hábitat disponible (43.342 km$^2$), pero no modela dependencia espacial de $K$ ni degradación de hábitat.
+		\item El modelo de dispersión usa tasas basadas en telemetría (Stears et al.\ 2019: sub-adultos se mueven 3--15 km upstream estacionalmente), pero no modela barreras geográficas específicas ni rutas fluviales.
+		\item Las tasas de mortalidad provienen del programa AZA (cautiverio). Las condiciones de vida libre en Colombia ---enfermedades, conflictos humanos, dispersión, estacionalidad--- pueden diferir sustancialmente. El análisis de sensibilidad (Tabla~\ref{tab:mortalidad}) muestra que reducciones plausibles en mortalidad de crías aumentan $N_{2020}$, pero incluso con 0,15/0,17 el modelo permanece por debajo del censo de 181, sugiriendo $K$ mayor y/o mortalidad juvenil real menor.
+		\item No se modeló cambio climático ni pérdida de hábitat.
+		\item La heterocigosidad inicial $H_0 \approx 0{,}5$ es genérica para mamíferos grandes; no existen datos publicados para \textit{H.\ amphibius}.
+		\item El $N_e \approx 3$ calculado para los fundadores asume apareamiento aleatorio; el monopolio reproductivo del 80\% reduce el $N_e$ real a $\sim$1{,}5--2, haciendo la deriva aún más intensa que la reportada.
+		\item Aunque se usaron 50 réplicas por escenario, eventos raros (p.\ ej.\ extinción sin manejo) siguen siendo sensibles al número de réplicas; idealmente se usarían más para estimar probabilidades de extinción con mayor precisión.
+	\end{enumerate}
+
+	\section{Conclusiones}
+
+	\begin{enumerate}[leftmargin=*]
+		\item El modelo SLiM nonWF+TSR calibrado reproduce la dinámica de invasión: $r(1993\text{--}2020) \approx 0{,}10$ (empírico: 0,115) y $N_{2020} = 90{,}0 \pm 38{,}6$ (Castelblanco: 98$\pm$43, dentro del IC).
+		\item La estructura metapoblacional con 7 grupos produce proyecciones similares al baseline con dispersión realista ($N_{2070} = 1341{,}3 \pm 343{,}3$ vs.\ $1322{,}1 \pm 273{,}6$), lo que sugiere alta conectividad entre grupos y que la fragmentación, bajo los supuestos de dispersión, no reduce sustancialmente el tamaño poblacional esperado.
+		\item La extracción sostenida de 30 individuos/año es la única estrategia modelada que logra la \textbf{erradicación} (50/50 réplicas extintas antes de 2060), confirmando las proyecciones de Castelblanco-Martínez et al.\ (2021).
+		\item El pulso de control P1 (40 individuos en 2026 + 40 en 2027) es insuficiente: la población se recupera en la mayoría de las réplicas, aunque con alta incertidumbre estocástica.
+		\item En modo neutral (sin selección), se observa una pérdida marcada de heterocigosidad esperada ($H_e$: 0,0269 $\to$ 0,00293 entre 2020 y 2070). Bajo la DFE asumida (30\% mutaciones deletéreas; $U=10$), el modelo muestra cuasi-colapso (163/200 extinciones), indicando alta sensibilidad de la inferencia genética a la parametrización de carga.
+		\item Se recomienda: (a) extender las simulaciones DFE a genomas más grandes y horizontes más largos, (b) obtener datos genómicos de la población colombiana, (c) realizar un PVA integrado, (d) calibrar mortalidad de crías con datos de campo colombianos, y (e) modelar dispersión espacial explícita considerando rutas fluviales.
+	\end{enumerate}
+
+	\section*{Datos y código disponible}
+
+	Los scripts SLiM, los runners de ejecución paralela y los resultados (200 simulaciones demográficas + 300 de sensibilidad + 400 genéticas) están disponibles en el directorio del proyecto.
+
+\begin{thebibliography}{20}
+
+	\bibitem{Castelblanco2021}
+	Castelblanco-Martínez, E., Moreno-Arias, R., Velasco, J.\,A., Moreno-Bernal, J.\,W., Restrepo, S., Noguera-Urbano, E.\,A., Baptiste, M.\,P., García-Loaiza, L.\,M. \& Jiménez, G. (2021).
+	A hippo in the room: Predicting the persistence and dispersion of an invasive mega-vertebrate in Colombia, South America.
+	\textit{Biological Conservation}, 253, 108923.
+
+	\bibitem{MorenoArias2024}
+	Moreno-Arias, R., Castelblanco-Martínez, E., Belant, J.\,L. \& Moreno, B. (2024).
+	Censo y distribución del megaherbívoro invasor en Colombia.
+	\textit{RACCEFYN}, 48(188), 564--581.
+
+	\bibitem{MinAmbiente2024}
+	Ministerio de Ambiente y Desarrollo Sostenible (2024).
+	\textit{Plan Nacional de Manejo del Hipopótamo (\textit{Hippopotamus amphibius}) en Colombia}.
+	ISBN 978-628-7598-31-7.
+
+	\bibitem{HallerMesser2019}
+	Haller, B.\,C. \& Messer, P.\,W. (2019).
+	SLiM 3: Forward genetic simulations beyond the Wright--Fisher model.
+	\textit{Molecular Biology and Evolution}, 36(3), 632--637.
+
+	\bibitem{HallerRalphMesser2026}
+	Haller, B.\,C., Ralph, P.\,L. \& Messer, P.\,W. (2026).
+	SLiM 5: Eco-evolutionary Simulations Across Multiple Chromosomes and Full Genomes.
+	\textit{Molecular Biology and Evolution}, 43(1), 1--10.
+	\newblock https://doi.org/10.1093/molbev/msaf313
+
+	\bibitem{Eltringham1999}
+	Eltringham, S.\,K. (1999).
+	\textit{The Hippos}. Poyser Natural History.
+
+	\bibitem{Johnson2016}
+	Johnson, H.\,E., et al. (2016).
+	River Hippopotamus AZA PVA Report.
+	Association of Zoos and Aquariums.
+
+	\bibitem{Kimura1983}
+	Kimura, M. (1983).
+	\textit{The Neutral Theory of Molecular Evolution}.
+	Cambridge University Press.
+
+	\bibitem{Muller1964}
+	Muller, H.\,J. (1964).
+	The relation of recombination to mutational advance.
+	\textit{Mutation Research}, 1(1), 2--9.
+
+	\bibitem{Keller2002}
+	Keller, L.\,F. \& Waller, D.\,M. (2002).
+	Inbreeding effects in wild populations.
+	\textit{Trends in Ecology \& Evolution}, 17(5), 230--241.
+
+	\bibitem{Shurin2020}
+	Shurin, J.\,B., et al. (2020).
+	Ecosystem effects of the world's largest invasive animal.
+	\textit{Ecology}, 101(5), e02969.
+
+	\bibitem{LewisonPluhacek2017}
+	Lewison, R. \& Pluháček, J. (2017).
+	\textit{Hippopotamus amphibius}. The IUCN Red List of Threatened Species.
+
+	\bibitem{Stears2019}
+	Stears, K., et al. (2019).
+	Spatial ecology of hippopotamus.
+	\textit{Scientific Reports}, 9(1).
+
+	\bibitem{Subalusky2021}
+	Subalusky, A.\,L., et al. (2021).
+	Potential ecological and socio-economic effects of the hippopotamus in Colombia.
+	\textit{Oryx}, 55(1), 105--113.
+
+\end{thebibliography}
+
+\end{document}

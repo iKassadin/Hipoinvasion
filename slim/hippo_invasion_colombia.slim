@@ -1,0 +1,243 @@
+initialize() {
+    defineConstant("START_YEAR", 1993);
+    defineConstant("END_YEAR", 2070);
+    defineConstant("MAX_AGE", 45);
+    defineConstant("MATURITY_F", 5);
+    defineConstant("MATURITY_M", 6);
+    defineConstant("MAX_REPRO_AGE_F", 43);
+    defineConstant("MAX_REPRO_AGE_M", 45);
+    defineConstant("FEMALE_BREED_PROB", 0.80);
+    defineConstant("TWIN_PROB", 0.043);
+    defineConstant("MALE_MONOPOLY", 0.80);
+    defineConstant("MORT_0_F", 0.28);
+    defineConstant("MORT_0_M", 0.31);
+    defineConstant("MORT_1_F", 0.03);
+    defineConstant("MORT_1_M", 0.03);
+    defineConstant("MORT_2_F", 0.02);
+    defineConstant("MORT_2_M", 0.02);
+    defineConstant("MORT_3P_F", 0.01);
+    defineConstant("MORT_3P_M", 0.01);
+    if (!exists("K_TOTAL")) defineConstant("K_TOTAL", 1500);
+    defineConstant("N_GROUPS", 7);
+    defineConstant("IS_FEMALE", 0);
+    defineConstant("IS_MALE", 1);
+
+    defineConstant("THETA_REPRO", 4.0);
+    defineConstant("THETA_CALF", 2.0);
+    defineConstant("BIRTH_COOLDOWN", 2.0);
+
+    defineConstant("GROUP_OPEN_YEAR", c(1993, 2000, 2005, 2008, 2012, 2015, 2020));
+    defineConstant("GROUP_K_FRAC", c(0.56, 0.15, 0.07, 0.05, 0.07, 0.05, 0.05));
+    defineConstant("GROUP_DIST_FROM_NAPOLES", c(0, 35, 60, 90, 120, 180, 354));
+    defineConstant("DISP_BASE_RATE", 0.03);
+    defineConstant("DISP_MALE_BIAS", 3.0);
+    defineConstant("MIN_MIGRANTS", 2);
+
+    if (!exists("OUT_FILE")) defineConstant("OUT_FILE", "/data/results/invasion_rep1.tsv");
+    if (!exists("TREE_FILE")) defineConstant("TREE_FILE", "/data/results/invasion_rep1.trees");
+
+    initializeSLiMModelType("nonWF");
+    initializeTreeSeq();
+    initializeMutationRate(1e-8);
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    m1.convertToSubstitution = T;
+    initializeGenomicElementType("g1", m1, 1.0);
+    initializeGenomicElement(g1, 0, 999999);
+    initializeRecombinationRate(1e-8);
+}
+
+1 early() {
+    for (i in seqLen(N_GROUPS)) {
+        pid = "p" + (i+1);
+        if (i == 0) {
+            sim.addSubpop(pid, 4);
+            inds = p1.individuals;
+            inds[0].tag = IS_MALE; inds[0].tagF = 0.0; inds[0].age = 7;
+            inds[1].tag = IS_FEMALE; inds[1].tagF = 0.0; inds[1].age = 6;
+            inds[2].tag = IS_FEMALE; inds[2].tagF = 0.0; inds[2].age = 5;
+            inds[3].tag = IS_FEMALE; inds[3].tagF = 0.0; inds[3].age = 4;
+        } else {
+            sim.addSubpop(pid, 0);
+        }
+    }
+
+    defineConstant("GROUP_NAMES", c("Napoles","Cocorna","Tolones","Nare","Berrio","Yondo","Momposina"));
+    defineConstant("GROUP_K", round(K_TOTAL * GROUP_K_FRAC));
+    writeFile(OUT_FILE,
+        "year\tN_total\t" + paste(GROUP_NAMES, sep="\t") + "\tN_males\tN_females\tNm_breed\tNf_breed\n");
+}
+
+reproduction() {
+    if (individual.tag != IS_FEMALE)
+        return;
+    if (individual.age < MATURITY_F)
+        return;
+    if (individual.age > MAX_REPRO_AGE_F)
+        return;
+
+    if (individual.tagF > 0.0)
+        return;
+
+    N = subpop.individualCount;
+    sp_idx = subpop.id - 1;
+    K = GROUP_K[sp_idx];
+    repro_dd = 1.0 - (N / K)^THETA_REPRO;
+    if (repro_dd < 0.0) repro_dd = 0.0;
+    adjusted_prob = FEMALE_BREED_PROB * repro_dd;
+    if (runif(1) > adjusted_prob)
+        return;
+
+    adults_m = subpop.individuals[subpop.individuals.tag == IS_MALE &
+                                   subpop.individuals.age >= MATURITY_M &
+                                   subpop.individuals.age <= MAX_REPRO_AGE_M];
+    if (size(adults_m) == 0)
+        return;
+
+    if (runif(1) < MALE_MONOPOLY & size(adults_m) > 1)
+        adults_m = sample(adults_m, 1);
+
+    mate = sample(adults_m, 1);
+
+    nOffspring = 1;
+    if (runif(1) < TWIN_PROB)
+        nOffspring = 2;
+
+    for (i in seqLen(nOffspring)) {
+        child = subpop.addCrossed(individual, mate);
+        child.tag = (runif(1) < 0.5) ? IS_MALE else IS_FEMALE;
+        child.tagF = 0.0;
+    }
+
+    individual.tagF = BIRTH_COOLDOWN;
+}
+
+2:100000 late() {
+    subpops = sim.subpopulations;
+    for (sp in subpops) {
+        females = sp.individuals[sp.individuals.tag == IS_FEMALE];
+        for (f in females) {
+            if (f.tagF > 0.0)
+                f.tagF = f.tagF - 1.0;
+        }
+    }
+}
+
+2:100000 early() {
+    yr = START_YEAR + community.tick - 1;
+
+    if (yr > END_YEAR) {
+        sim.treeSeqOutput(TREE_FILE);
+        sim.simulationFinished();
+        return;
+    }
+
+    subpops = sim.subpopulations;
+
+    // Evitar migración en cascada dentro del mismo tick:
+    // congelar donantes al inicio (antes de mover a nadie).
+    initial_members = Dictionary();
+    for (k in seqLen(N_GROUPS)) {
+        sp_k = subpops[subpops.id == k+1][0];
+        initial_members.setValue(k, sp_k.individuals);
+    }
+
+    for (i in seqLen(N_GROUPS)) {
+        if (yr < GROUP_OPEN_YEAR[i]) next;
+
+        sp_i = subpops[subpops.id == i+1];
+        if (size(sp_i) == 0) next;
+        sp_i = sp_i[0];
+        if (sp_i.individualCount < MIN_MIGRANTS * 2) next;
+
+        for (j in seqLen(N_GROUPS)) {
+            if (i == j) next;
+            if (yr < GROUP_OPEN_YEAR[j]) next;
+
+            sp_j = subpops[subpops.id == j+1];
+            if (size(sp_j) == 0) next;
+            sp_j = sp_j[0];
+
+            dist = abs(GROUP_DIST_FROM_NAPOLES[i] - GROUP_DIST_FROM_NAPOLES[j]);
+            if (dist == 0) next;
+
+            rate = DISP_BASE_RATE / (dist / 10.0);
+            rate = pmax(rate, 1e-5);
+
+            donors0 = initial_members.getValue(i);
+            donors = donors0[donors0.subpopulation == sp_i & donors0.age >= 3];
+            if (size(donors) < MIN_MIGRANTS) next;
+
+            males_d = donors[donors.tag == IS_MALE];
+            females_d = donors[donors.tag == IS_FEMALE];
+
+            lambda_m = size(males_d) * rate * DISP_MALE_BIAS;
+            lambda_f = size(females_d) * rate;
+
+            n_mig_m = (lambda_m > 0) ? rpois(1, lambda_m) else 0;
+            n_mig_f = (lambda_f > 0) ? rpois(1, lambda_f) else 0;
+
+            n_mig_m = min(c(n_mig_m, size(males_d)));
+            n_mig_f = min(c(n_mig_f, size(females_d)));
+
+            if (n_mig_m > 0)
+                sp_j.takeMigrants(sample(males_d, n_mig_m));
+            if (n_mig_f > 0)
+                sp_j.takeMigrants(sample(females_d, n_mig_f));
+        }
+    }
+
+    for (sp in subpops) {
+        inds = sp.individuals;
+        n = size(inds);
+        if (n == 0) next;
+
+        sp_idx = sp.id - 1;
+        K = GROUP_K[sp_idx];
+        N = sp.individualCount;
+
+        surv = rep(0.0, n);
+        for (j in seqLen(n)) {
+            a = inds[j].age;
+            is_f = inds[j].tag == IS_FEMALE;
+
+            if (a > MAX_AGE) {
+                surv[j] = 0.0;
+            } else if (a == 0) {
+                base_surv = 1.0 - ifelse(is_f, MORT_0_F, MORT_0_M);
+                calf_dd = 1.0 - (N / K)^THETA_CALF;
+                if (calf_dd < 0.0) calf_dd = 0.0;
+                surv[j] = base_surv * calf_dd;
+            } else if (a == 1) {
+                surv[j] = 1.0 - ifelse(is_f, MORT_1_F, MORT_1_M);
+            } else if (a == 2) {
+                surv[j] = 1.0 - ifelse(is_f, MORT_2_F, MORT_2_M);
+            } else {
+                surv[j] = 1.0 - ifelse(is_f, MORT_3P_F, MORT_3P_M);
+            }
+        }
+
+        surv = pmax(0.0, pmin(1.0, surv));
+        inds.fitnessScaling = surv;
+    }
+
+    counts = rep(0, N_GROUPS);
+    for (i in seqLen(N_GROUPS)) {
+        sp = subpops[subpops.id == i+1];
+        if (size(sp) > 0)
+            counts[i] = sp[0].individualCount;
+    }
+
+    nt = sum(counts);
+    all_inds = sim.subpopulations.individuals;
+    n_males = size(all_inds[all_inds.tag == IS_MALE]);
+    n_females = size(all_inds[all_inds.tag == IS_FEMALE]);
+
+    adults_m = all_inds[all_inds.tag == IS_MALE & all_inds.age >= MATURITY_M & all_inds.age <= MAX_REPRO_AGE_M];
+    adults_f = all_inds[all_inds.tag == IS_FEMALE & all_inds.age >= MATURITY_F & all_inds.age <= MAX_REPRO_AGE_F];
+    nm_breed = size(adults_m);
+    nf_breed = size(adults_f);
+
+    writeFile(OUT_FILE,
+        yr + "\t" + nt + "\t" + paste(counts, sep="\t") + "\t" +
+        n_males + "\t" + n_females + "\t" + nm_breed + "\t" + nf_breed + "\n", append=T);
+}

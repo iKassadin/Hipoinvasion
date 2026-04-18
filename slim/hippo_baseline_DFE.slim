@@ -1,0 +1,287 @@
+initialize() {
+    defineConstant("START_YEAR", 1993);
+    defineConstant("END_YEAR", 2070);
+    defineConstant("MAX_AGE", 45);
+    defineConstant("MATURITY_F", 5);
+    defineConstant("MATURITY_M", 6);
+    defineConstant("MAX_REPRO_AGE_F", 43);
+    defineConstant("MAX_REPRO_AGE_M", 45);
+    defineConstant("FEMALE_BREED_PROB", 0.80);
+    defineConstant("TWIN_PROB", 0.043);
+    defineConstant("MALE_MONOPOLY", 0.80);
+    defineConstant("MORT_0_F", 0.28);
+    defineConstant("MORT_0_M", 0.31);
+    defineConstant("MORT_1_F", 0.03);
+    defineConstant("MORT_1_M", 0.03);
+    defineConstant("MORT_2_F", 0.02);
+    defineConstant("MORT_2_M", 0.02);
+    defineConstant("MORT_3P_F", 0.01);
+    defineConstant("MORT_3P_M", 0.01);
+    if (!exists("K_TOTAL")) defineConstant("K_TOTAL", 1500);
+    defineConstant("IS_FEMALE", 0);
+    defineConstant("IS_MALE", 1);
+    defineConstant("THETA_REPRO", 4.0);
+    defineConstant("THETA_CALF", 2.0);
+    defineConstant("BIRTH_COOLDOWN", 2.0);
+
+    if (!exists("ENABLE_DELETERIOUS")) defineConstant("ENABLE_DELETERIOUS", T);
+    // Default behavior avoids double counting: SLiM selection only.
+    // Set APPLY_MANUAL_FITNESS=T only for dedicated sensitivity checks.
+    if (!exists("APPLY_MANUAL_FITNESS")) defineConstant("APPLY_MANUAL_FITNESS", F);
+    if (!exists("FITNESS_MODE")) defineConstant("FITNESS_MODE", "none");
+    if (!exists("FITNESS_EFFECT_CAP")) defineConstant("FITNESS_EFFECT_CAP", 0.50);
+    if (!exists("H_DELETERIOUS")) defineConstant("H_DELETERIOUS", 0.20);
+    if (!exists("DFE_MEAN_S")) defineConstant("DFE_MEAN_S", -0.03);
+    if (!exists("DFE_SHAPE")) defineConstant("DFE_SHAPE", 0.2);
+    if (!exists("HE_REF_INIT")) defineConstant("HE_REF_INIT", 0.02);
+    // He can be estimated on a random mutation subset for computational efficiency.
+    if (!exists("HE_SAMPLE_MAX")) defineConstant("HE_SAMPLE_MAX", 20000);
+    // Tree-seq simplification cadence: 10 is efficient; use 20-50 if finer tree detail is needed.
+    if (!exists("SIMPLIFY_INTERVAL")) defineConstant("SIMPLIFY_INTERVAL", 10);
+
+    if (!exists("L_REAL")) defineConstant("L_REAL", 3.3e9);
+    // Genoma simulado: por defecto 1 Gb (~1/3 del genoma real de ~3.3 Gb).
+    // Se puede sobre-escribir por CLI con: -d L_SIM=<valor>
+    if (!exists("L_SIM")) defineConstant("L_SIM", 1e9);
+    if (!exists("MU_REAL")) defineConstant("MU_REAL", 1e-8);
+    if (!exists("R_REAL")) defineConstant("R_REAL", 1e-8);
+    defineConstant("MU_SIM", MU_REAL * (L_REAL / L_SIM));
+    defineConstant("R_SIM_RAW", R_REAL * (L_REAL / L_SIM));
+    defineConstant("R_SIM", min(R_SIM_RAW, 1e-6));
+
+    initializeSLiMModelType("nonWF");
+    initializeTreeSeq();
+    initializeMutationRate(MU_SIM);
+
+    initializeMutationType("m1", 0.5, "f", 0.0);
+    m1.convertToSubstitution = T;
+
+    // In SLiM, gamma DFE accepts negative means for deleterious effects.
+    // This encodes deleterious effects directly through a negative mean.
+    initializeMutationType("m2", H_DELETERIOUS, "g", DFE_MEAN_S, DFE_SHAPE);
+    m2.convertToSubstitution = F;
+
+    if (ENABLE_DELETERIOUS)
+        initializeGenomicElementType("g1", c(m1, m2), c(0.7, 0.3));
+    else
+        initializeGenomicElementType("g1", m1, 1.0);
+
+    initializeGenomicElement(g1, 0, asInteger(L_SIM) - 1);
+    initializeRecombinationRate(R_SIM);
+}
+
+function (float)calcGeneticLoad(o<Individual>$ ind) {
+    if (!ENABLE_DELETERIOUS)
+        return 0.0;
+
+    hg1 = ind.haploidGenome1;
+    hg2 = ind.haploidGenome2;
+    muts = unique(c(hg1.mutationsOfType(m2), hg2.mutationsOfType(m2)));
+    if (size(muts) == 0)
+        return 0.0;
+
+    load = 0.0;
+    for (mut in muts) {
+        s = mut.selectionCoeff;
+        if (s >= 0.0)
+            next;
+
+        copies = 0;
+        if (hg1.containsMutations(mut))
+            copies = copies + 1;
+        if (hg2.containsMutations(mut))
+            copies = copies + 1;
+
+        if (copies == 1)
+            load = load + (-s * H_DELETERIOUS);
+        else if (copies == 2)
+            load = load + (-s);
+    }
+    // Approximation-oriented load metric for reporting/optional scaling.
+    // SLiM still applies intrinsic mutation-based selection internally.
+    // When mapped with exp(-load), this is conceptually aligned but not mathematically
+    // identical to SLiM's exact multiplicative fitness combination.
+    return load;
+}
+
+1 early() {
+    sim.addSubpop("p1", 4);
+    inds = p1.individuals;
+    inds[0].tag = IS_MALE; inds[0].tagF = 0.0; inds[0].age = 7;
+    inds[1].tag = IS_FEMALE; inds[1].tagF = 0.0; inds[1].age = 6;
+    inds[2].tag = IS_FEMALE; inds[2].tagF = 0.0; inds[2].age = 5;
+    inds[3].tag = IS_FEMALE; inds[3].tagF = 0.0; inds[3].age = 4;
+
+    if (!exists("OUT_FILE")) defineConstant("OUT_FILE", "/data/results/dfe/DFE_rep1.tsv");
+    if (!exists("TREE_FILE")) defineConstant("TREE_FILE", "/data/results/dfe/DFE_rep1.trees");
+
+    sim.setValue("HE_BASE", HE_REF_INIT);
+    sim.setValue("HE_BASE_SET", F);
+
+    writeFile(OUT_FILE,
+        "year\tN_total\tN_males\tN_females\tNm_breed\tNf_breed\tn_del_fixed\tn_del_seg\tHe\the_base\tF_proxy\tload_mean\tload_sd\tdel_per_ind_mean\tmanual_fitness\tfitness_mode\tdeleterious_enabled\n");
+}
+
+reproduction() {
+    if (individual.tag != IS_FEMALE)
+        return;
+    if (individual.age < MATURITY_F)
+        return;
+    if (individual.age > MAX_REPRO_AGE_F)
+        return;
+    if (individual.tagF > 0.0)
+        return;
+
+    N = subpop.individualCount;
+    repro_dd = 1.0 - (N / K_TOTAL)^THETA_REPRO;
+    if (repro_dd < 0.0) repro_dd = 0.0;
+    adjusted_prob = FEMALE_BREED_PROB * repro_dd;
+
+    if (APPLY_MANUAL_FITNESS & FITNESS_MODE == "reproduction") {
+        load_i = calcGeneticLoad(individual);
+        w_i = exp(-load_i);
+        min_w = 1.0 - FITNESS_EFFECT_CAP;
+        if (w_i < min_w)
+            w_i = min_w;
+        adjusted_prob = adjusted_prob * w_i;
+    }
+
+    if (runif(1) > adjusted_prob)
+        return;
+
+    adults_m = subpop.individuals[subpop.individuals.tag == IS_MALE &
+                                   subpop.individuals.age >= MATURITY_M &
+                                   subpop.individuals.age <= MAX_REPRO_AGE_M];
+    if (size(adults_m) == 0)
+        return;
+
+    if (runif(1) < MALE_MONOPOLY & size(adults_m) > 1)
+        adults_m = sample(adults_m, 1);
+
+    mate = sample(adults_m, 1);
+    nOffspring = 1;
+    if (runif(1) < TWIN_PROB)
+        nOffspring = 2;
+
+    for (i in seqLen(nOffspring)) {
+        child = subpop.addCrossed(individual, mate);
+        child.tag = (runif(1) < 0.5) ? IS_MALE else IS_FEMALE;
+        child.tagF = 0.0;
+    }
+
+    individual.tagF = BIRTH_COOLDOWN;
+}
+
+2:100000 late() {
+    females = p1.individuals[p1.individuals.tag == IS_FEMALE];
+    for (f in females) {
+        if (f.tagF > 0.0)
+            f.tagF = f.tagF - 1.0;
+    }
+}
+
+2:100000 early() {
+    yr = START_YEAR + community.tick - 1;
+
+    if (SIMPLIFY_INTERVAL > 0 & (community.tick % SIMPLIFY_INTERVAL == 0))
+        sim.treeSeqSimplify();
+
+    if (yr > END_YEAR) {
+        sim.treeSeqOutput(TREE_FILE);
+        sim.simulationFinished();
+        return;
+    }
+
+    inds = p1.individuals;
+    n = size(inds);
+    if (n == 0) {
+        he_base = asFloat(sim.getValue("HE_BASE"));
+        writeFile(OUT_FILE, yr + "\t0\t0\t0\t0\t0\t0\t0\t0\t" + he_base + "\t0\t0\t0\t0\t" + APPLY_MANUAL_FITNESS + "\t" + FITNESS_MODE + "\t" + ENABLE_DELETERIOUS + "\n", append=T);
+        return;
+    }
+
+    N = p1.individualCount;
+    surv = rep(0.0, n);
+    loads = rep(0.0, n);
+    del_counts = rep(0, n);
+
+    for (j in seqLen(n)) {
+        a = inds[j].age;
+        is_f = inds[j].tag == IS_FEMALE;
+
+        if (a > MAX_AGE) {
+            surv[j] = 0.0;
+        } else if (a == 0) {
+            base_surv = 1.0 - ifelse(is_f, MORT_0_F, MORT_0_M);
+            calf_dd = 1.0 - (N / K_TOTAL)^THETA_CALF;
+            if (calf_dd < 0.0) calf_dd = 0.0;
+            surv[j] = base_surv * calf_dd;
+        } else if (a == 1) {
+            surv[j] = 1.0 - ifelse(is_f, MORT_1_F, MORT_1_M);
+        } else if (a == 2) {
+            surv[j] = 1.0 - ifelse(is_f, MORT_2_F, MORT_2_M);
+        } else {
+            surv[j] = 1.0 - ifelse(is_f, MORT_3P_F, MORT_3P_M);
+        }
+
+        if (ENABLE_DELETERIOUS) {
+            loads[j] = calcGeneticLoad(inds[j]);
+            del_counts[j] = inds[j].countOfMutationsOfType(m2);
+            if (APPLY_MANUAL_FITNESS & FITNESS_MODE == "survival") {
+                wj = exp(-loads[j]);
+                min_wj = 1.0 - FITNESS_EFFECT_CAP;
+                if (wj < min_wj)
+                    wj = min_wj;
+                surv[j] = surv[j] * wj;
+            }
+        }
+    }
+
+    surv = pmax(0.0, pmin(1.0, surv));
+    inds.fitnessScaling = surv;
+
+    n_males = size(inds[inds.tag == IS_MALE]);
+    n_females = size(inds[inds.tag == IS_FEMALE]);
+    adults_m = inds[inds.tag == IS_MALE & inds.age >= MATURITY_M & inds.age <= MAX_REPRO_AGE_M];
+    adults_f = inds[inds.tag == IS_FEMALE & inds.age >= MATURITY_F & inds.age <= MAX_REPRO_AGE_F];
+    nm_breed = size(adults_m);
+    nf_breed = size(adults_f);
+
+    n_del_fixed = 0;
+    n_del_seg = 0;
+    if (ENABLE_DELETERIOUS) {
+        n_del_fixed = size(sim.substitutions[sim.substitutions.mutationType == m2]);
+        n_del_seg = size(sim.mutations[sim.mutations.mutationType == m2]);
+    }
+
+    he = 0.0;
+    m_all = sim.mutations;
+    if (size(m_all) > 0) {
+        // Random subsampling adds minor Monte Carlo variance but keeps runtime stable.
+        if (size(m_all) > HE_SAMPLE_MAX)
+            m_all = sample(m_all, HE_SAMPLE_MAX);
+        f_all = sim.mutationFrequencies(p1, m_all);
+        he = mean(f_all * (1.0 - f_all) * 2.0);
+    }
+
+    if (!asLogical(sim.getValue("HE_BASE_SET")) & he > 0.0) {
+        sim.setValue("HE_BASE", he);
+        sim.setValue("HE_BASE_SET", T);
+    }
+    he_base = asFloat(sim.getValue("HE_BASE"));
+
+    // F_proxy is a He-based trend proxy, not pedigree F.
+    if (he_base > 0.0)
+        f_proxy = 1.0 - (he / he_base);
+    else
+        f_proxy = 0.0;
+    f_proxy = pmax(0.0, pmin(1.0, f_proxy));
+
+    load_mean = mean(loads);
+    load_sd = (size(loads) > 1) ? sd(loads) else 0.0;
+    del_per_ind_mean = mean(del_counts);
+
+    writeFile(OUT_FILE,
+        yr + "\t" + n + "\t" + n_males + "\t" + n_females + "\t" + nm_breed + "\t" + nf_breed + "\t" +
+        n_del_fixed + "\t" + n_del_seg + "\t" + he + "\t" + he_base + "\t" + f_proxy + "\t" + load_mean + "\t" + load_sd + "\t" + del_per_ind_mean + "\t" + APPLY_MANUAL_FITNESS + "\t" + FITNESS_MODE + "\t" + ENABLE_DELETERIOUS + "\n", append=T);
+}
